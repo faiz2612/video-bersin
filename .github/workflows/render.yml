@@ -1,0 +1,54 @@
+name: Render video
+on: workflow_dispatch
+jobs:
+  parts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Unpack
+        run: unzip -q studio.zip
+      - name: Install
+        working-directory: studio
+        run: npm ci --no-audit --no-fund
+      - name: Render this part
+        working-directory: studio
+        run: |
+          START=$(( ${{ matrix.part }} * 244 ))
+          END=$(( START + 243 ))
+          if [ $END -gt 3891 ]; then END=3891; fi
+          mkdir -p out
+          npx remotion render src/index.ts Final out/part${{ matrix.part }}.mp4 \
+            --props=projects/sneezes-make-weather/final.json \
+            --gl=angle --concurrency=4 --frames=$START-$END \
+            --muted --crf=20 --timeout=180000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.part }}
+          path: studio/out/part${{ matrix.part }}.mp4
+  join:
+    needs: parts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get audio
+        run: unzip -q studio.zip 'studio/public/audio/*'
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - name: Join and add sound
+        run: |
+          for i in $(seq 0 15); do echo "file 'parts/part-$i/part$i.mp4'" >> list.txt; done
+          ffmpeg -y -f concat -safe 0 -i list.txt -i studio/public/audio/sneezes-make-weather.wav \
+            -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k -shortest sneezes-make-weather.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VIDEO-FINAL
+          path: sneezes-make-weather.mp4
